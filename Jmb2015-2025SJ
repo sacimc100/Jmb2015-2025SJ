@@ -1,0 +1,277 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+if not player then return end
+
+-- MODO DE PRUEBA: si true, el GUI se mostrará aunque no sea Studio.
+local FORCE_SHOW_WHILE_TESTING = true
+
+-- Puedes añadir UserIds permitidos si quieres usar fuera de Studio:
+local WHITELIST_USERIDS = {
+    -- 12345678,
+}
+
+local function isAllowed()
+    if RunService:IsStudio() then return true end
+    if FORCE_SHOW_WHILE_TESTING then return true end
+    for _, id in ipairs(WHITELIST_USERIDS) do
+        if player.UserId == id then return true end
+    end
+    return false
+end
+
+if not isAllowed() then
+    warn("Jmb2015-2025SJ: no autorizado en este entorno.")
+    return
+end
+
+-- ====== GUI ======
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Eliminar GUI existente con mismo nombre (evitar duplicados)
+local existing = playerGui:FindFirstChild("Jmb2015-2025SJ")
+if existing then existing:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "Jmb2015-2025SJ"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Name = "Main"
+frame.Size = UDim2.new(0, 300, 0, 240)
+frame.Position = UDim2.new(0, 16, 0, 80)
+frame.BackgroundColor3 = Color3.fromRGB(28,28,28)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+frame.Active = true
+frame.Draggable = true
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,0,0,36)
+title.Position = UDim2.new(0,0,0,0)
+title.BackgroundTransparency = 1
+title.Text = "Jmb2015-2025SJ - Dev Hub"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.TextColor3 = Color3.fromRGB(240,240,240)
+title.Parent = frame
+
+local function makeButton(text, posY)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, 32)
+    b.Position = UDim2.new(0, 10, 0, posY)
+    b.BackgroundColor3 = Color3.fromRGB(45,45,45)
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 14
+    b.TextColor3 = Color3.fromRGB(230,230,230)
+    b.Text = text
+    b.Parent = frame
+    b.AutoButtonColor = true
+    b.MouseEnter:Connect(function() b.BackgroundColor3 = Color3.fromRGB(65,65,65) end)
+    b.MouseLeave:Connect(function() b.BackgroundColor3 = Color3.fromRGB(45,45,45) end)
+    return b
+end
+
+-- Botones: 6 opciones
+local btnFly = makeButton("Fly: OFF (W/A/S/D + E/Q)", 44)      -- 1
+local btnINM = makeButton("INM (Inmortal): OFF", 84)         -- 2
+local btnTPsave = makeButton("TP (Guardar ubicación)", 124)  -- 3
+local btnTPgoto = makeButton("TP2 (Ir a ubicación guardada)", 164) -- 4
+local btnReset = makeButton("Reset posicion (volver spawn)", 204)  -- 5 (extra)
+local btnClose = makeButton("Cerrar Hub", 240)               -- 6 (extra)
+
+-- Ajuste tamaño frame según botones (asegurar que todo cabe)
+frame.Size = UDim2.new(0, 300, 0, 280)
+
+-- ====== Estado y referencias ======
+local character = player.Character
+local humanoid = nil
+local hrp = nil
+
+local function refreshCharacter()
+    character = player.Character
+    if character then
+        humanoid = character:FindFirstChildOfClass("Humanoid")
+        hrp = character:FindFirstChild("HumanoidRootPart")
+    else
+        humanoid = nil
+        hrp = nil
+    end
+end
+
+refreshCharacter()
+player.CharacterAdded:Connect(function()
+    wait(0.1)
+    refreshCharacter()
+end)
+
+-- ====== Fly (local) ======
+local flyEnabled = false
+local flyBV = nil
+local flyConn = nil
+local flySpeed = 80
+
+local function enableFly()
+    if flyEnabled or not character or not hrp then return end
+    flyEnabled = true
+    flyBV = Instance.new("BodyVelocity")
+    flyBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    flyBV.Velocity = Vector3.new(0,0,0)
+    flyBV.Parent = hrp
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not character or not hrp then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local look = cam.CFrame.LookVector
+        local right = cam.CFrame.RightVector
+        local up = Vector3.new(0,1,0)
+        local move = Vector3.new(0,0,0)
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then move = move + look end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then move = move - look end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then move = move - right end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then move = move + right end
+        if UserInputService:IsKeyDown(Enum.KeyCode.E) then move = move + up end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Q) then move = move - up end
+        if move.Magnitude > 0.1 then
+            flyBV.Velocity = move.Unit * flySpeed
+        else
+            flyBV.Velocity = Vector3.new(0,0,0)
+        end
+    end)
+    print("Jmb Hub: Fly activado (local).")
+end
+
+local function disableFly()
+    flyEnabled = false
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    if flyBV then flyBV:Destroy(); flyBV = nil end
+    print("Jmb Hub: Fly desactivado.")
+end
+
+-- ====== INM (inmortal local) ======
+local inmEnabled = false
+local inmConn = nil
+local originalMaxHealth = nil
+
+local function enableINM()
+    if inmEnabled or not humanoid then return end
+    inmEnabled = true
+    originalMaxHealth = humanoid.MaxHealth
+    humanoid.MaxHealth = 1e9
+    humanoid.Health = humanoid.MaxHealth
+    if inmConn then inmConn:Disconnect() end
+    inmConn = humanoid.HealthChanged:Connect(function()
+        if inmEnabled and humanoid then
+            humanoid.Health = humanoid.MaxHealth
+        end
+    end)
+    print("Jmb Hub: INM activado (local).")
+end
+
+local function disableINM()
+    inmEnabled = false
+    if inmConn then inmConn:Disconnect(); inmConn = nil end
+    if humanoid and originalMaxHealth then
+        humanoid.MaxHealth = originalMaxHealth
+        humanoid.Health = math.min(humanoid.Health, humanoid.MaxHealth)
+    end
+    print("Jmb Hub: INM desactivado.")
+end
+
+-- ====== Teleport: guardar y volver ======
+local savedCFrame = nil
+
+local function saveTP()
+    refreshCharacter()
+    if not hrp then
+        warn("Jmb Hub: no hay HumanoidRootPart para guardar posición.")
+        return
+    end
+    savedCFrame = hrp.CFrame
+    print("Jmb Hub: posición guardada.")
+end
+
+local function gotoTP()
+    refreshCharacter()
+    if not savedCFrame then
+        warn("Jmb Hub: no hay posición guardada (usar TP primero).")
+        return
+    end
+    if not hrp then
+        warn("Jmb Hub: no hay HumanoidRootPart para teletransportar.")
+        return
+    end
+    -- Teleport local (intento directo). En entornos con server authority esto puede revertirse.
+    pcall(function()
+        hrp.CFrame = savedCFrame
+    end)
+    print("Jmb Hub: teletransportado a la posición guardada.")
+end
+
+-- ====== Reset posición (respawn) ======
+local function resetPosition()
+    if player and player:FindFirstChild("PlayerGui") then
+        -- Forzar respawn: cambiar humanoid state o usar LoadCharacter
+        pcall(function()
+            player:LoadCharacter()
+        end)
+        print("Jmb Hub: personaje re-spawneado (reset).")
+    end
+end
+
+-- ====== Cerrar GUI ======
+local function closeHub()
+    if screenGui and screenGui.Parent then
+        screenGui:Destroy()
+        print("Jmb Hub: GUI cerrada.")
+    end
+end
+
+-- ====== Conectar botones ======
+btnFly.MouseButton1Click:Connect(function()
+    refreshCharacter()
+    if flyEnabled then disableFly() else enableFly() end
+    btnFly.Text = "Fly: " .. (flyEnabled and "ON (W/A/S/D + E/Q)" or "OFF")
+end)
+
+btnINM.MouseButton1Click:Connect(function()
+    refreshCharacter()
+    if inmEnabled then disableINM() else enableINM() end
+    btnINM.Text = "INM (Inmortal): " .. (inmEnabled and "ON" or "OFF")
+end)
+
+btnTPsave.MouseButton1Click:Connect(function()
+    saveTP()
+end)
+
+btnTPgoto.MouseButton1Click:Connect(function()
+    gotoTP()
+end)
+
+btnReset.MouseButton1Click:Connect(function()
+    resetPosition()
+end)
+
+btnClose.MouseButton1Click:Connect(function()
+    closeHub()
+end)
+
+-- ====== Limpieza al reaparecer ======
+player.CharacterAdded:Connect(function()
+    wait(0.1)
+    refreshCharacter()
+    -- Si alguno de los modos estaba activo, re-ap
+licarlo si es seguro
+    if flyEnabled then
+        disableFly(); wait(0.05); enableFly()
+    end
+    if inmEnabled then
+        disableINM(); wait(0.05); enableINM()
+    end
+end)
+
+print("Jmb2015-2025SJ cargado. Comprueba Output para logs.")
